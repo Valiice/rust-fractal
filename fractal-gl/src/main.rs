@@ -1,0 +1,236 @@
+use gl::types::*;
+use glutin::event::{Event, WindowEvent};
+use glutin::event_loop::{ControlFlow, EventLoop};
+use glutin::window::WindowBuilder;
+use std::ffi::CString;
+use std::mem;
+use std::os::raw::c_void;
+
+fn compile_shader(source: &str, shader_type: GLenum) -> GLuint {
+    let shader = unsafe { gl::CreateShader(shader_type) };
+    let c_str = CString::new(source.as_bytes()).unwrap();
+    unsafe {
+        gl::ShaderSource(shader, 1, &c_str.as_ptr(), std::ptr::null());
+        gl::CompileShader(shader);
+    }
+    let mut success = i32::from(gl::FALSE);
+    unsafe { gl::GetShaderiv(shader, gl::COMPILE_STATUS, &mut success) };
+    if success != i32::from(gl::TRUE) {
+        let mut len = 0;
+        unsafe { gl::GetShaderiv(shader, gl::INFO_LOG_LENGTH, &mut len) };
+        let error = create_whitespace_cstring_with_len(len as usize);
+        unsafe {
+            gl::GetShaderInfoLog(shader, len, std::ptr::null_mut(), error.as_ptr() as *mut GLchar);
+        }
+        panic!("Failed to compile shader: {}", error.to_string_lossy());
+    }
+    shader
+}
+
+fn link_program(vertex_shader: GLuint, fragment_shader: GLuint) -> GLuint {
+    let program = unsafe { gl::CreateProgram() };
+    unsafe {
+        gl::AttachShader(program, vertex_shader);
+        gl::AttachShader(program, fragment_shader);
+        gl::LinkProgram(program);
+        gl::DeleteShader(vertex_shader);
+        gl::DeleteShader(fragment_shader);
+    }
+    let mut success = i32::from(gl::FALSE);
+    unsafe { gl::GetProgramiv(program, gl::LINK_STATUS, &mut success) };
+    if success != i32::from(gl::TRUE) {
+        let mut len: GLint = 0;
+        unsafe { gl::GetProgramiv(program, gl::INFO_LOG_LENGTH, &mut len) };
+        let error = create_whitespace_cstring_with_len(len as usize);
+        unsafe {
+            gl::GetProgramInfoLog(program, len, std::ptr::null_mut(), error.as_ptr() as *mut GLchar);
+        }
+        panic!("Failed to link program: {}", error.to_string_lossy());
+    }
+    program
+}
+
+fn create_whitespace_cstring_with_len(len: usize) -> CString {
+    let mut buffer: Vec<u8> = Vec::with_capacity(len + 1);
+    buffer.extend([b' '].iter().cycle().take(len));
+    unsafe { CString::from_vec_unchecked(buffer) }
+}
+
+fn main() {
+    const WIDTH: u32 = 800;
+    const HEIGHT: u32 = 600;
+
+    let event_loop = EventLoop::new();
+    let window_builder = WindowBuilder::new()
+        .with_title("Mandelbrot Set")
+        .with_inner_size(glutin::dpi::PhysicalSize::new(WIDTH, HEIGHT));
+    let context = unsafe {
+        let windowed_context = glutin::ContextBuilder::new()
+            .with_vsync(true)
+            .build_windowed(window_builder, &event_loop)
+            .unwrap();
+        let context = windowed_context.make_current().expect("Failed to make context current");
+        gl::load_with(|symbol| context.get_proc_address(symbol) as *const _);
+        context
+    };
+
+    let vertex_shader_source = r#"
+        #version 330 core
+        layout (location = 0) in vec2 position;
+        out vec2 tex_coords;
+        void main() {
+            gl_Position = vec4(position, 0.0, 1.0);
+            tex_coords = (position + 1.0) / 2.0;
+        }
+    "#;
+
+    let fragment_shader_source = r#"
+        #version 330 core
+        in vec2 tex_coords;
+        out vec4 frag_color;
+        uniform float center_x;
+        uniform float center_y;
+        uniform float zoom;
+        uniform float aspect;
+        uniform int max_iter;
+
+        float hue_to_rgb(float p, float q, float t) {
+            if (t < 0.0) t += 1.0;
+            if (t > 1.0) t -= 1.0;
+            if (t < 1.0/6.0) return p + (q - p) * 6.0 * t;
+            if (t < 0.5)     return q;
+            if (t < 2.0/3.0) return p + (q - p) * (2.0/3.0 - t) * 6.0;
+            return p;
+        }
+
+        vec3 hsl_to_rgb(float h, float s, float l) {
+            if (s == 0.0) return vec3(l, l, l);
+            float q = l < 0.5 ? l * (1.0 + s) : l + s - l * s;
+            float p = 2.0 * l - q;
+            return vec3(
+                hue_to_rgb(p, q, h + 1.0/3.0),
+                hue_to_rgb(p, q, h),
+                hue_to_rgb(p, q, h - 1.0/3.0)
+            );
+        }
+
+        void main() {
+            float cx = (tex_coords.x - 0.5) * zoom * aspect + center_x;
+            float cy = (tex_coords.y - 0.5) * zoom + center_y;
+            float x = 0.0, y = 0.0;
+            int n = max_iter;
+            for (int i = 0; i < max_iter; i++) {
+                float xx = x*x, yy = y*y, xy = x*y;
+                if (xx + yy > 4.0) { n = i; break; }
+                x = xx - yy + cx;
+                y = 2.0*xy + cy;
+            }
+            if (n == max_iter) { frag_color = vec4(0.0, 0.0, 0.0, 1.0); return; }
+            float r = float(n) / float(max_iter);
+            frag_color = vec4(hsl_to_rgb(r, 1.0, 0.5), 1.0);
+        }
+    "#;
+
+    let vertex_shader = compile_shader(vertex_shader_source, gl::VERTEX_SHADER);
+    let fragment_shader = compile_shader(fragment_shader_source, gl::FRAGMENT_SHADER);
+    let shader_program = link_program(vertex_shader, fragment_shader);
+
+    // Full-screen quad (two triangles)
+    let vertices: [f32; 12] = [
+        -1.0, -1.0,  1.0, -1.0,  1.0,  1.0,
+        -1.0, -1.0,  1.0,  1.0, -1.0,  1.0,
+    ];
+    let mut vao: GLuint = 0;
+    let mut vbo: GLuint = 0;
+    unsafe {
+        gl::GenVertexArrays(1, &mut vao);
+        gl::BindVertexArray(vao);
+        gl::GenBuffers(1, &mut vbo);
+        gl::BindBuffer(gl::ARRAY_BUFFER, vbo);
+        gl::BufferData(
+            gl::ARRAY_BUFFER,
+            (vertices.len() * mem::size_of::<GLfloat>()) as GLsizeiptr,
+            vertices.as_ptr() as *const c_void,
+            gl::STATIC_DRAW,
+        );
+        gl::VertexAttribPointer(
+            0, 2, gl::FLOAT, gl::FALSE,
+            2 * mem::size_of::<GLfloat>() as GLsizei,
+            std::ptr::null(),
+        );
+        gl::EnableVertexAttribArray(0);
+        gl::BindBuffer(gl::ARRAY_BUFFER, 0);
+        gl::BindVertexArray(0);
+    }
+
+    // Look up uniform locations once, before the event loop
+    let loc_center_x = unsafe { gl::GetUniformLocation(shader_program, b"center_x\0".as_ptr() as *const i8) };
+    let loc_center_y = unsafe { gl::GetUniformLocation(shader_program, b"center_y\0".as_ptr() as *const i8) };
+    let loc_zoom     = unsafe { gl::GetUniformLocation(shader_program, b"zoom\0".as_ptr()     as *const i8) };
+    let loc_aspect   = unsafe { gl::GetUniformLocation(shader_program, b"aspect\0".as_ptr()   as *const i8) };
+    let loc_max_iter = unsafe { gl::GetUniformLocation(shader_program, b"max_iter\0".as_ptr() as *const i8) };
+
+    let mut saved = false;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Poll;
+
+        match event {
+            Event::WindowEvent { event, .. } => match event {
+                WindowEvent::CloseRequested => *control_flow = ControlFlow::Exit,
+                _ => (),
+            },
+            Event::MainEventsCleared => {
+                context.window().request_redraw();
+            }
+            Event::RedrawRequested(_) => {
+                unsafe {
+                    gl::ClearColor(0.0, 0.0, 0.0, 1.0);
+                    gl::Clear(gl::COLOR_BUFFER_BIT);
+
+                    gl::UseProgram(shader_program);
+                    gl::Uniform1f(loc_center_x, -0.5);
+                    gl::Uniform1f(loc_center_y,  0.0);
+                    gl::Uniform1f(loc_zoom,      3.5);
+                    gl::Uniform1f(loc_aspect,    WIDTH as f32 / HEIGHT as f32);
+                    gl::Uniform1i(loc_max_iter,  256);
+
+                    gl::BindVertexArray(vao);
+                    gl::DrawArrays(gl::TRIANGLES, 0, 6);
+
+                    // Save one frame to PNG via ReadPixels (before swap)
+                    if !saved {
+                        saved = true;
+                        let row_size = (WIDTH * 3) as usize;
+                        let mut pixels = vec![0u8; (WIDTH * HEIGHT * 3) as usize];
+                        gl::ReadPixels(
+                            0, 0, WIDTH as i32, HEIGHT as i32,
+                            gl::RGB, gl::UNSIGNED_BYTE,
+                            pixels.as_mut_ptr() as *mut c_void,
+                        );
+                        // OpenGL origin is bottom-left; flip vertically for PNG
+                        for row in 0..(HEIGHT as usize / 2) {
+                            let top = row * row_size;
+                            let bot = (HEIGHT as usize - 1 - row) * row_size;
+                            for i in 0..row_size {
+                                pixels.swap(top + i, bot + i);
+                            }
+                        }
+                        image::save_buffer("mandelbrot.png", &pixels, WIDTH, HEIGHT, image::ColorType::Rgb8)
+                            .expect("Failed to save mandelbrot.png");
+                        println!("Saved mandelbrot.png");
+                    }
+
+                    gl::BindVertexArray(0);
+                }
+                context.swap_buffers().unwrap();
+            }
+            Event::LoopDestroyed => unsafe {
+                gl::DeleteProgram(shader_program);
+                gl::DeleteVertexArrays(1, &vao);
+                gl::DeleteBuffers(1, &vbo);
+            },
+            _ => (),
+        }
+    });
+}

@@ -150,15 +150,20 @@ fn main() {
         }
 
         void main() {
-            double cx = (double(tex_coords.x) - 0.5lf) * zoom * double(aspect) + center_x;
-            double cy = (double(tex_coords.y) - 0.5lf) * zoom + center_y;
-            double x = 0.0lf, y = 0.0lf;
+            float tx = tex_coords.x - 0.5;
+            float ty = tex_coords.y - 0.5;
+            vec2 cx = df_add(df_mul(df_mul(vec2(tx, 0.0), zoom), vec2(aspect, 0.0)), center_x);
+            vec2 cy = df_add(df_mul(vec2(ty, 0.0), zoom), center_y);
+            vec2 x = vec2(0.0, 0.0);
+            vec2 y = vec2(0.0, 0.0);
             int n = max_iter;
             for (int i = 0; i < max_iter; i++) {
-                double xx = x*x, yy = y*y, xy = x*y;
-                if (xx + yy > 4.0lf) { n = i; break; }
-                x = xx - yy + cx;
-                y = 2.0lf*xy + cy;
+                vec2 xx = df_mul(x, x);
+                vec2 yy = df_mul(y, y);
+                if (xx.x + yy.x > 4.0) { n = i; break; }
+                vec2 xy = df_mul(x, y);
+                x = df_add(df_sub(xx, yy), cx);
+                y = df_add(df_add(xy, xy), cy);
             }
             if (n == max_iter) { frag_color = vec4(0.0, 0.0, 0.0, 1.0); return; }
             float r = float(n) / float(max_iter);

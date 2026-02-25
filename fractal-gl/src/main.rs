@@ -98,9 +98,9 @@ fn main() {
         #version 400 core
         in vec2 tex_coords;
         out vec4 frag_color;
-        uniform double center_x;
-        uniform double center_y;
-        uniform double zoom;
+        uniform vec2 center_x;
+        uniform vec2 center_y;
+        uniform vec2 zoom;
         uniform float aspect;
         uniform int max_iter;
 

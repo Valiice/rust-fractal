@@ -124,6 +124,31 @@ fn main() {
             );
         }
 
+        vec2 two_sum(float a, float b) {
+            float s = a + b;
+            float bb = s - a;
+            return vec2(s, (a - (s - bb)) + (b - bb));
+        }
+
+        vec2 two_product(float a, float b) {
+            float p = a * b;
+            return vec2(p, fma(a, b, -p));
+        }
+
+        vec2 df_add(vec2 a, vec2 b) {
+            vec2 s = two_sum(a.x, b.x);
+            return two_sum(s.x, a.y + b.y + s.y);
+        }
+
+        vec2 df_sub(vec2 a, vec2 b) {
+            return df_add(a, vec2(-b.x, -b.y));
+        }
+
+        vec2 df_mul(vec2 a, vec2 b) {
+            vec2 p = two_product(a.x, b.x);
+            return two_sum(p.x, p.y + a.x*b.y + a.y*b.x);
+        }
+
         void main() {
             double cx = (double(tex_coords.x) - 0.5lf) * zoom * double(aspect) + center_x;
             double cy = (double(tex_coords.y) - 0.5lf) * zoom + center_y;

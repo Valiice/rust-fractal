@@ -58,6 +58,12 @@ fn create_whitespace_cstring_with_len(len: usize) -> CString {
     unsafe { CString::from_vec_unchecked(buffer) }
 }
 
+fn df(x: f64) -> (f32, f32) {
+    let hi = x as f32;
+    let lo = (x - hi as f64) as f32;
+    (hi, lo)
+}
+
 fn main() {
     const WIDTH: u32 = 800;
     const HEIGHT: u32 = 600;
@@ -69,6 +75,8 @@ fn main() {
     let context = unsafe {
         let windowed_context = glutin::ContextBuilder::new()
             .with_vsync(true)
+            .with_gl(glutin::GlRequest::Specific(glutin::Api::OpenGl, (4, 0)))
+            .with_gl_profile(glutin::GlProfile::Core)
             .build_windowed(window_builder, &event_loop)
             .unwrap();
         let context = windowed_context.make_current().expect("Failed to make context current");
@@ -77,7 +85,7 @@ fn main() {
     };
 
     let vertex_shader_source = r#"
-        #version 330 core
+        #version 400 core
         layout (location = 0) in vec2 position;
         out vec2 tex_coords;
         void main() {
@@ -87,12 +95,12 @@ fn main() {
     "#;
 
     let fragment_shader_source = r#"
-        #version 330 core
+        #version 400 core
         in vec2 tex_coords;
         out vec4 frag_color;
-        uniform float center_x;
-        uniform float center_y;
-        uniform float zoom;
+        uniform double center_x;
+        uniform double center_y;
+        uniform double zoom;
         uniform float aspect;
         uniform int max_iter;
 
@@ -117,15 +125,15 @@ fn main() {
         }
 
         void main() {
-            float cx = (tex_coords.x - 0.5) * zoom * aspect + center_x;
-            float cy = (tex_coords.y - 0.5) * zoom + center_y;
-            float x = 0.0, y = 0.0;
+            double cx = (double(tex_coords.x) - 0.5lf) * zoom * double(aspect) + center_x;
+            double cy = (double(tex_coords.y) - 0.5lf) * zoom + center_y;
+            double x = 0.0lf, y = 0.0lf;
             int n = max_iter;
             for (int i = 0; i < max_iter; i++) {
-                float xx = x*x, yy = y*y, xy = x*y;
-                if (xx + yy > 4.0) { n = i; break; }
+                double xx = x*x, yy = y*y, xy = x*y;
+                if (xx + yy > 4.0lf) { n = i; break; }
                 x = xx - yy + cx;
-                y = 2.0*xy + cy;
+                y = 2.0lf*xy + cy;
             }
             if (n == max_iter) { frag_color = vec4(0.0, 0.0, 0.0, 1.0); return; }
             float r = float(n) / float(max_iter);
@@ -174,9 +182,9 @@ fn main() {
 
     let mut saved = false;
 
-    let mut center_x: f32 = -0.5;
-    let mut center_y: f32 =  0.0;
-    let mut zoom:     f32 =  3.5;
+    let mut center_x: f64 = -0.5;
+    let mut center_y: f64 =  0.0;
+    let mut zoom:     f64 =  3.5;
     let mut mouse_pressed  = false;
     let mut last_cursor: (f64, f64) = (0.0, 0.0);
 
@@ -188,11 +196,11 @@ fn main() {
                 WindowEvent::CloseRequested => *control_flow = ControlFlow::Exit,
                 WindowEvent::CursorMoved { position, .. } => {
                     if mouse_pressed {
-                        let dx = (position.x - last_cursor.0) as f32;
-                        let dy = (position.y - last_cursor.1) as f32;
-                        let aspect = WIDTH as f32 / HEIGHT as f32;
-                        center_x -= (dx / WIDTH  as f32) * zoom * aspect;
-                        center_y += (dy / HEIGHT as f32) * zoom;
+                        let dx = position.x - last_cursor.0;
+                        let dy = position.y - last_cursor.1;
+                        let aspect = WIDTH as f64 / HEIGHT as f64;
+                        center_x -= (dx / WIDTH  as f64) * zoom * aspect;
+                        center_y += (dy / HEIGHT as f64) * zoom;
                         context.window().request_redraw();
                     }
                     last_cursor = (position.x, position.y);
@@ -204,15 +212,15 @@ fn main() {
                 }
                 WindowEvent::MouseWheel { delta, .. } => {
                     let scroll = match delta {
-                        MouseScrollDelta::LineDelta(_, y) => y,
-                        MouseScrollDelta::PixelDelta(p)   => p.y as f32 * 0.01,
+                        MouseScrollDelta::LineDelta(_, y) => y as f64,
+                        MouseScrollDelta::PixelDelta(p)   => p.y * 0.01,
                     };
-                    let aspect   = WIDTH as f32 / HEIGHT as f32;
+                    let aspect   = WIDTH as f64 / HEIGHT as f64;
                     let zoom_old = zoom;
-                    zoom        *= if scroll > 0.0 { 0.85_f32 } else { 1.0 / 0.85 };
+                    zoom        *= if scroll > 0.0 { 0.85_f64 } else { 1.0 / 0.85_f64 };
                     let dz       = zoom_old - zoom;
-                    center_x += (last_cursor.0 as f32 / WIDTH  as f32 - 0.5) * aspect * dz;
-                    center_y += (0.5 - last_cursor.1 as f32 / HEIGHT as f32) * dz;
+                    center_x += (last_cursor.0 / WIDTH  as f64 - 0.5) * aspect * dz;
+                    center_y += (0.5 - last_cursor.1 / HEIGHT as f64) * dz;
                     context.window().request_redraw();
                 }
                 WindowEvent::KeyboardInput { input, .. } => {
@@ -241,9 +249,9 @@ fn main() {
                     gl::Clear(gl::COLOR_BUFFER_BIT);
 
                     gl::UseProgram(shader_program);
-                    gl::Uniform1f(loc_center_x, center_x);
-                    gl::Uniform1f(loc_center_y, center_y);
-                    gl::Uniform1f(loc_zoom,     zoom);
+                    let (hi, lo) = df(center_x); gl::Uniform2f(loc_center_x, hi, lo);
+                    let (hi, lo) = df(center_y); gl::Uniform2f(loc_center_y, hi, lo);
+                    let (hi, lo) = df(zoom);     gl::Uniform2f(loc_zoom,     hi, lo);
                     gl::Uniform1f(loc_aspect,   WIDTH as f32 / HEIGHT as f32);
                     gl::Uniform1i(loc_max_iter, 256);
 

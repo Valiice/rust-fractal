@@ -1,5 +1,7 @@
 use gl::types::*;
-use glutin::event::{Event, WindowEvent};
+use glutin::event::{
+    ElementState, Event, MouseButton, MouseScrollDelta, VirtualKeyCode, WindowEvent,
+};
 use glutin::event_loop::{ControlFlow, EventLoop};
 use glutin::window::WindowBuilder;
 use std::ffi::CString;
@@ -172,12 +174,62 @@ fn main() {
 
     let mut saved = false;
 
+    let mut center_x: f32 = -0.5;
+    let mut center_y: f32 =  0.0;
+    let mut zoom:     f32 =  3.5;
+    let mut mouse_pressed  = false;
+    let mut last_cursor: (f64, f64) = (0.0, 0.0);
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Poll;
 
         match event {
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => *control_flow = ControlFlow::Exit,
+                WindowEvent::CursorMoved { position, .. } => {
+                    if mouse_pressed {
+                        let dx = (position.x - last_cursor.0) as f32;
+                        let dy = (position.y - last_cursor.1) as f32;
+                        let aspect = WIDTH as f32 / HEIGHT as f32;
+                        center_x -= (dx / WIDTH  as f32) * zoom * aspect;
+                        center_y += (dy / HEIGHT as f32) * zoom;
+                        context.window().request_redraw();
+                    }
+                    last_cursor = (position.x, position.y);
+                }
+                WindowEvent::MouseInput { state, button, .. } => {
+                    if button == MouseButton::Left {
+                        mouse_pressed = state == ElementState::Pressed;
+                    }
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    let scroll = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y,
+                        MouseScrollDelta::PixelDelta(p)   => p.y as f32 * 0.01,
+                    };
+                    let aspect   = WIDTH as f32 / HEIGHT as f32;
+                    let zoom_old = zoom;
+                    zoom        *= if scroll > 0.0 { 0.85_f32 } else { 1.0 / 0.85 };
+                    let dz       = zoom_old - zoom;
+                    center_x += (last_cursor.0 as f32 / WIDTH  as f32 - 0.5) * aspect * dz;
+                    center_y += (0.5 - last_cursor.1 as f32 / HEIGHT as f32) * dz;
+                    context.window().request_redraw();
+                }
+                WindowEvent::KeyboardInput { input, .. } => {
+                    if input.state == ElementState::Pressed {
+                        match input.virtual_keycode {
+                            Some(VirtualKeyCode::R) => {
+                                center_x = -0.5; center_y = 0.0; zoom = 3.5;
+                                context.window().request_redraw();
+                            }
+                            Some(VirtualKeyCode::P) => {
+                                println!("--center-x {:.10} --center-y {:.10} --size {:.10}",
+                                    center_x, center_y, zoom);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 _ => (),
             },
             Event::MainEventsCleared => {
@@ -189,11 +241,11 @@ fn main() {
                     gl::Clear(gl::COLOR_BUFFER_BIT);
 
                     gl::UseProgram(shader_program);
-                    gl::Uniform1f(loc_center_x, -0.5);
-                    gl::Uniform1f(loc_center_y,  0.0);
-                    gl::Uniform1f(loc_zoom,      3.5);
-                    gl::Uniform1f(loc_aspect,    WIDTH as f32 / HEIGHT as f32);
-                    gl::Uniform1i(loc_max_iter,  256);
+                    gl::Uniform1f(loc_center_x, center_x);
+                    gl::Uniform1f(loc_center_y, center_y);
+                    gl::Uniform1f(loc_zoom,     zoom);
+                    gl::Uniform1f(loc_aspect,   WIDTH as f32 / HEIGHT as f32);
+                    gl::Uniform1i(loc_max_iter, 256);
 
                     gl::BindVertexArray(vao);
                     gl::DrawArrays(gl::TRIANGLES, 0, 6);

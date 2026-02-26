@@ -261,7 +261,7 @@ fn main() {
                                 context.window().request_redraw();
                             }
                             Some(VirtualKeyCode::P) => {
-                                println!("--center-x {:.10} --center-y {:.10} --size {:.10}",
+                                println!("--center-x {:.17} --center-y {:.17} --size {:.17}",
                                     center_x, center_y, zoom);
                             }
                             _ => {}

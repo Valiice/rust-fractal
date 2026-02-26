@@ -7,6 +7,7 @@ use glutin::window::WindowBuilder;
 use std::ffi::CString;
 use std::mem;
 use std::os::raw::c_void;
+use std::time::Instant;
 
 fn compile_shader(source: &str, shader_type: GLenum) -> GLuint {
     let shader = unsafe { gl::CreateShader(shader_type) };
@@ -103,6 +104,12 @@ fn main() {
         uniform vec2 zoom;
         uniform float aspect;
         uniform int max_iter;
+        uniform int palette;
+        uniform float hue_offset;
+        uniform float color_freq;
+        uniform float u_saturation;
+        uniform float u_lightness;
+        uniform float time;
 
         float hue_to_rgb(float p, float q, float t) {
             if (t < 0.0) t += 1.0;
@@ -122,6 +129,10 @@ fn main() {
                 hue_to_rgb(p, q, h),
                 hue_to_rgb(p, q, h - 1.0/3.0)
             );
+        }
+
+        vec3 cosine_palette(float t, vec3 a, vec3 b, vec3 c, vec3 d) {
+            return a + b * cos(6.28318 * (c * t + d));
         }
 
         vec2 two_sum(float a, float b) {
@@ -166,8 +177,26 @@ fn main() {
                 y = df_add(df_add(xy, xy), cy);
             }
             if (n == max_iter) { frag_color = vec4(0.0, 0.0, 0.0, 1.0); return; }
-            float r = float(n) / float(max_iter);
-            frag_color = vec4(hsl_to_rgb(r, 1.0, 0.5), 1.0);
+            float smooth_n = float(n) + 1.0 - log(log(length(vec2(x.x, y.x))))/log(2.0);
+            float t = smooth_n / float(max_iter);
+            t = fract(t * color_freq + hue_offset + time);
+            vec3 col;
+            if (palette == 0) {
+                col = hsl_to_rgb(t, u_saturation, u_lightness);
+            } else if (palette == 1) {
+                col = cosine_palette(t, vec3(0.5), vec3(0.5), vec3(1.0), vec3(0.0, 0.33, 0.67));
+            } else if (palette == 2) {
+                col = cosine_palette(t, vec3(0.5,0.5,0.5), vec3(0.5,0.5,0.5), vec3(1.0,1.0,1.0), vec3(0.0,0.10,0.20));
+            } else if (palette == 3) {
+                col = cosine_palette(t, vec3(0.5,0.5,0.5), vec3(0.5,0.5,0.5), vec3(1.0,1.0,1.0), vec3(0.30,0.20,0.20));
+            } else if (palette == 4) {
+                col = cosine_palette(t, vec3(0.5,0.5,0.5), vec3(0.5,0.5,0.5), vec3(2.0,1.0,0.0), vec3(0.50,0.20,0.25));
+            } else if (palette == 5) {
+                col = cosine_palette(t, vec3(0.5,0.5,0.5), vec3(0.5,0.5,0.5), vec3(1.0,0.7,0.4), vec3(0.0,0.15,0.20));
+            } else {
+                col = cosine_palette(t, vec3(0.5), vec3(0.5), vec3(3.0,3.0,3.0), vec3(0.0,0.33,0.67));
+            }
+            frag_color = vec4(col, 1.0);
         }
     "#;
 
@@ -209,6 +238,12 @@ fn main() {
     let loc_zoom     = unsafe { gl::GetUniformLocation(shader_program, b"zoom\0".as_ptr()     as *const i8) };
     let loc_aspect   = unsafe { gl::GetUniformLocation(shader_program, b"aspect\0".as_ptr()   as *const i8) };
     let loc_max_iter = unsafe { gl::GetUniformLocation(shader_program, b"max_iter\0".as_ptr() as *const i8) };
+    let loc_palette     = unsafe { gl::GetUniformLocation(shader_program, b"palette\0".as_ptr()     as *const i8) };
+    let loc_hue_offset  = unsafe { gl::GetUniformLocation(shader_program, b"hue_offset\0".as_ptr()  as *const i8) };
+    let loc_color_freq  = unsafe { gl::GetUniformLocation(shader_program, b"color_freq\0".as_ptr()  as *const i8) };
+    let loc_saturation  = unsafe { gl::GetUniformLocation(shader_program, b"u_saturation\0".as_ptr() as *const i8) };
+    let loc_lightness   = unsafe { gl::GetUniformLocation(shader_program, b"u_lightness\0".as_ptr()  as *const i8) };
+    let loc_time        = unsafe { gl::GetUniformLocation(shader_program, b"time\0".as_ptr()        as *const i8) };
 
     let mut saved = false;
 
@@ -217,6 +252,14 @@ fn main() {
     let mut zoom:     f64 =  3.5;
     let mut mouse_pressed  = false;
     let mut last_cursor: (f64, f64) = (0.0, 0.0);
+    let mut palette: i32 = 0;
+    let mut hue_offset: f32 = 0.0;
+    let mut color_freq: f32 = 1.0;
+    let mut saturation: f32 = 1.0;
+    let mut lightness: f32 = 0.5;
+    let mut cycling = false;
+    let mut cycle_speed: f32 = 1.0;
+    let start_time = Instant::now();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Poll;
@@ -263,6 +306,32 @@ fn main() {
                             Some(VirtualKeyCode::P) => {
                                 println!("--center-x {:.17} --center-y {:.17} --size {:.17}",
                                     center_x, center_y, zoom);
+                                println!("  palette={} hue_offset={:.3} color_freq={:.3} saturation={:.3} lightness={:.3} cycling={} cycle_speed={:.3}",
+                                    palette, hue_offset, color_freq, saturation, lightness, cycling, cycle_speed);
+                            }
+                            Some(VirtualKeyCode::Key1) => { palette = 0; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::Key2) => { palette = 1; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::Key3) => { palette = 2; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::Key4) => { palette = 3; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::Key5) => { palette = 4; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::Key6) => { palette = 5; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::Key7) => { palette = 6; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::Q) => { hue_offset += 0.02; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::A) => { hue_offset -= 0.02; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::W) => { color_freq = (color_freq * 1.1).min(50.0); context.window().request_redraw(); }
+                            Some(VirtualKeyCode::S) => { color_freq = (color_freq / 1.1).max(0.1); context.window().request_redraw(); }
+                            Some(VirtualKeyCode::E) => { saturation = (saturation + 0.05).min(1.0); context.window().request_redraw(); }
+                            Some(VirtualKeyCode::D) => { saturation = (saturation - 0.05).max(0.0); context.window().request_redraw(); }
+                            Some(VirtualKeyCode::F) => { lightness = (lightness + 0.05).min(1.0); context.window().request_redraw(); }
+                            Some(VirtualKeyCode::G) => { lightness = (lightness - 0.05).max(0.0); context.window().request_redraw(); }
+                            Some(VirtualKeyCode::T) => { cycling = !cycling; context.window().request_redraw(); }
+                            Some(VirtualKeyCode::Z) => { cycle_speed = (cycle_speed * 1.2).min(10.0); }
+                            Some(VirtualKeyCode::X) => { cycle_speed = (cycle_speed / 1.2).max(0.1); }
+                            Some(VirtualKeyCode::C) => {
+                                palette = 0; hue_offset = 0.0; color_freq = 1.0;
+                                saturation = 1.0; lightness = 0.5;
+                                cycling = false; cycle_speed = 1.0;
+                                context.window().request_redraw();
                             }
                             _ => {}
                         }
@@ -284,6 +353,17 @@ fn main() {
                     let (hi, lo) = df(zoom);     gl::Uniform2f(loc_zoom,     hi, lo);
                     gl::Uniform1f(loc_aspect,   WIDTH as f32 / HEIGHT as f32);
                     gl::Uniform1i(loc_max_iter, 256);
+                    gl::Uniform1i(loc_palette,     palette);
+                    gl::Uniform1f(loc_hue_offset,  hue_offset);
+                    gl::Uniform1f(loc_color_freq,  color_freq);
+                    gl::Uniform1f(loc_saturation,  saturation);
+                    gl::Uniform1f(loc_lightness,   lightness);
+                    let elapsed = if cycling {
+                        start_time.elapsed().as_secs_f32() * cycle_speed
+                    } else {
+                        0.0
+                    };
+                    gl::Uniform1f(loc_time, elapsed);
 
                     gl::BindVertexArray(vao);
                     gl::DrawArrays(gl::TRIANGLES, 0, 6);

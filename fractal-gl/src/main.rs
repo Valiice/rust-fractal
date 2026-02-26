@@ -3,7 +3,7 @@ use glutin::event::{
     ElementState, Event, MouseButton, MouseScrollDelta, VirtualKeyCode, WindowEvent,
 };
 use glutin::event_loop::{ControlFlow, EventLoop};
-use glutin::window::WindowBuilder;
+use glutin::window::{Fullscreen, WindowBuilder};
 use std::ffi::CString;
 use std::mem;
 use std::os::raw::c_void;
@@ -260,6 +260,9 @@ fn main() {
     let mut cycling = false;
     let mut cycle_speed: f32 = 1.0;
     let start_time = Instant::now();
+    let mut win_width: u32 = 800;
+    let mut win_height: u32 = 600;
+    let mut is_fullscreen = false;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Poll;
@@ -267,13 +270,21 @@ fn main() {
         match event {
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => *control_flow = ControlFlow::Exit,
+                WindowEvent::Resized(size) => {
+                    context.resize(size);
+                    win_width = size.width;
+                    win_height = size.height;
+                    unsafe {
+                        gl::Viewport(0, 0, size.width as i32, size.height as i32);
+                    }
+                }
                 WindowEvent::CursorMoved { position, .. } => {
                     if mouse_pressed {
                         let dx = position.x - last_cursor.0;
                         let dy = position.y - last_cursor.1;
-                        let aspect = WIDTH as f64 / HEIGHT as f64;
-                        center_x -= (dx / WIDTH  as f64) * zoom * aspect;
-                        center_y += (dy / HEIGHT as f64) * zoom;
+                        let aspect = win_width as f64 / win_height as f64;
+                        center_x -= (dx / win_width  as f64) * zoom * aspect;
+                        center_y += (dy / win_height as f64) * zoom;
                         context.window().request_redraw();
                     }
                     last_cursor = (position.x, position.y);
@@ -288,12 +299,12 @@ fn main() {
                         MouseScrollDelta::LineDelta(_, y) => y as f64,
                         MouseScrollDelta::PixelDelta(p)   => p.y * 0.01,
                     };
-                    let aspect   = WIDTH as f64 / HEIGHT as f64;
+                    let aspect   = win_width as f64 / win_height as f64;
                     let zoom_old = zoom;
                     zoom        *= if scroll > 0.0 { 0.85_f64 } else { 1.0 / 0.85_f64 };
                     let dz       = zoom_old - zoom;
-                    center_x += (last_cursor.0 / WIDTH  as f64 - 0.5) * aspect * dz;
-                    center_y += (0.5 - last_cursor.1 / HEIGHT as f64) * dz;
+                    center_x += (last_cursor.0 / win_width  as f64 - 0.5) * aspect * dz;
+                    center_y += (0.5 - last_cursor.1 / win_height as f64) * dz;
                     context.window().request_redraw();
                 }
                 WindowEvent::KeyboardInput { input, .. } => {
@@ -333,6 +344,14 @@ fn main() {
                                 cycling = false; cycle_speed = 1.0;
                                 context.window().request_redraw();
                             }
+                            Some(VirtualKeyCode::F11) => {
+                                is_fullscreen = !is_fullscreen;
+                                if is_fullscreen {
+                                    context.window().set_fullscreen(Some(Fullscreen::Borderless(None)));
+                                } else {
+                                    context.window().set_fullscreen(None);
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -351,7 +370,7 @@ fn main() {
                     let (hi, lo) = df(center_x); gl::Uniform2f(loc_center_x, hi, lo);
                     let (hi, lo) = df(center_y); gl::Uniform2f(loc_center_y, hi, lo);
                     let (hi, lo) = df(zoom);     gl::Uniform2f(loc_zoom,     hi, lo);
-                    gl::Uniform1f(loc_aspect,   WIDTH as f32 / HEIGHT as f32);
+                    gl::Uniform1f(loc_aspect,   win_width as f32 / win_height as f32);
                     gl::Uniform1i(loc_max_iter, 256);
                     gl::Uniform1i(loc_palette,     palette);
                     gl::Uniform1f(loc_hue_offset,  hue_offset);
